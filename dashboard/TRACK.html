@@ -5318,7 +5318,7 @@ function beep(times) {
   } catch (e) { }
 }
 /* which alerts ring and notify on THIS device (Settings → Notifications). Phones (Monitor app) default to SOS + tension/problem only. */
-const NOTE_KINDS = [['sos', 'SOS – help requested', true], ['report', 'Tension / problem reported at a polling location', true], ['nosig', 'Phone lost signal (no location)', false], ['gps', 'GPS switched off / weak', false], ['photo', 'Photo received', false]];
+const NOTE_KINDS = [['sos', 'SOS – help requested', true], ['report', 'Tension / problem reported at a polling location', true], ['nosig', 'Phone lost signal (no location)', false], ['gps', 'GPS switched off / weak', false], ['photo', 'Photo received', false], ['stage', 'Polling / counting started or ended', true]];
 function notePrefs() { const d = {}; NOTE_KINDS.forEach(([k, , ph]) => { d[k] = NATIVE ? ph : true; }); return Object.assign(d, LS.get('notePref', {}) || {}); }
 function wantNote(kind) { return kind === 'sos' || notePrefs()[kind] !== false; }
 function pushNotePrefs() { if (NATIVE) try { Android.setAlerts(JSON.stringify(notePrefs())); } catch (e) { } }
@@ -5803,12 +5803,12 @@ function vehCard(u, extra) {
 }
 function paneVeh() {
   const ids = devIds().filter(matchStatus).filter(u => !UI.q || (dname(u) + ' ' + (DEV[u].officer || '') + ' ' + (DEV[u].mobile || '')).toLowerCase().includes(UI.q.toLowerCase()));
-  if (!Object.keys(DEV).length) return `<div class="banner warn"><b>No route mobile has connected yet.</b><br>1. In <b>Setup → Routes</b>, add the routes or import the Excel list.<br>2. Print the QR sheet.<br>3. Install the Route Mobile app on each phone, scan its route QR and press START DUTY. The phone then appears here.</div>`;
+  if (!Object.keys(DEV).length) return `<div class="banner warn"><b>No route mobile has connected yet.</b><br>1. In <b>Setup → Routes</b>, add the routes or import the Excel list.<br>2. Print the QR sheet.<br>3. Install the Route Mobile app on each phone, sign in with the route's mobile number and allow location. The phone then appears here.</div>`;
   let h = `<div class="row"><input type="text" id="vq" placeholder="Search route, officer or mobile" value="${esc(UI.q)}" style="flex:1"> ${UI.fStatus ? `<button class="btn small" data-fs="">Show all</button>` : ''}</div>`;
   let lastG = '';
   ids.forEach(u => { const g = [DEV[u].sd, DEV[u].ps].filter(Boolean).join(' · '); if (g !== lastG) { h += `<div class="grp">${esc(g || 'No police station')}</div>`; lastG = g; } h += vehCard(u); });
   const psN = x => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim(); const notStarted = routes().filter(r => visible2(r) && !Object.values(DEV).some(d => psN(d.ps) === psN(r.ps) && norm(d.route) === norm(r.route)));
-  if (notStarted.length && !UI.fStatus) h += `<div class="grp">Routes with no phone registered (${notStarted.length})</div><p class="note" style="margin:2px 0 6px">No phone has started the Route app for these routes. Call the officer to install the app and press START DUTY.</p><div class="nsl">${notStarted.map(r => `<div><span><b>${esc(r.ps + ' – ' + r.route)}</b><br><span class="note">${esc(r.officer || 'Officer not entered')}</span></span>${r.mobile ? `<a class="btn small" href="tel:${esc(r.mobile)}">Call ${esc(r.mobile)}</a>` : ''}</div>`).join('')}</div>`;
+  if (notStarted.length && !UI.fStatus) h += `<div class="grp">Routes with no phone registered (${notStarted.length})</div><p class="note" style="margin:2px 0 6px">No phone has started the Route app for these routes. Call the officer to install the app and sign in.</p><div class="nsl">${notStarted.map(r => `<div><span><b>${esc(r.ps + ' – ' + r.route)}</b><br><span class="note">${esc(r.officer || 'Officer not entered')}</span></span>${r.mobile ? `<a class="btn small" href="tel:${esc(r.mobile)}">Call ${esc(r.mobile)}</a>` : ''}</div>`).join('')}</div>`;
   return h || '<p class="note">No vehicle matches.</p>';
 }
 const visible2 = r => (!UI.fSd || r.sd === UI.fSd) && (!UI.fPs || r.ps === UI.fPs);
@@ -5819,7 +5819,9 @@ const reportTxt = status => REPORT_TXT[status] || String(status || 'Report');
 const urgentReport = e => e.type === 'loc' && (e.status === 'tension' || e.status === 'problem');
 // a voice message from a phone names no target unit, unlike one the control room sent
 const phoneVoice = e => e.type === 'msg' && !!e.voice && !e.dev;
-const isReport = e => ['loc', 'votes', 'reached', 'photo'].includes(e.type) || phoneVoice(e);
+/* polling/counting stage taps from the Route app's home page */
+const STAGE_TXT = { poll_start: 'Polling started', poll_end: 'Polling ended', count_start: 'Counting started', count_end: 'Counting ended' };
+const isReport = e => ['loc', 'votes', 'reached', 'photo'].includes(e.type) || !!STAGE_TXT[e.type] || phoneVoice(e);
 function reportList() {
   const open = e => urgentReport(e) && !e.ackBy;
   return Object.entries(EVT).filter(([, e]) => isReport(e) && visible(e.uid) && (open(e) ? Date.now() - e.t < 12 * HOUR : dayKey(e.t) === TODAY && e.t > alertClearTime()))
@@ -5829,11 +5831,12 @@ function reportLine(e) {
   const place = e.sname ? ` at ${e.sname}` : '', note = e.note ? ` – ${e.note}` : '';
   if (e.type === 'votes') { const voters = +((CONF.stations || {})[e.sid] || {}).voters; return `${fmtN(e.n)} votes polled${place}${voters ? ` (${pctTxt(e.n * 100 / voters)} of ${fmtN(voters)} voters)` : ''}${note}`; }
   if (e.type === 'reached') return `reached the spot${note}`;
+  if (STAGE_TXT[e.type]) return `reported: ${STAGE_TXT[e.type]}`;
   if (e.type === 'photo') return `sent a photo${note}`;
   if (e.type === 'msg') return 'sent a voice message';
   return `${reportTxt(e.status)}${place}${note}`;
 }
-const REPORT_ICON = { votes: '🗳', reached: '📍', photo: '📷', msg: '🎤' };
+const REPORT_ICON = { votes: '🗳', reached: '📍', photo: '📷', msg: '🎤', poll_start: '🗳', poll_end: '🗳', count_start: '🔢', count_end: '🔢' };
 function reportCard([id, e]) {
   const d = DEV[e.uid] || {}, open = urgentReport(e) && !e.ackBy, attendable = e.type === 'loc' && e.status !== 'normal';
   return `<div class="alert ${open ? 'urgent' : ''}"><div class="ic">${REPORT_ICON[e.type] || (open ? '⚠️' : e.status === 'normal' ? '✅' : '📝')}</div><div class="tx"><b>${esc(dname(e.uid))}</b> ${esc(reportLine(e))}<br><span class="note">${esc(d.officer || '')} ${esc(d.mobile || '')}${e.ackBy ? ` · attended by ${esc(e.ackBy)}${e.ackAt ? ' at ' + fT(e.ackAt) : ''}` : ''}</span>
@@ -6218,7 +6221,7 @@ async function saveMemberAssignment(routeId, member) {
   }
   if (route.memberUid && route.memberUid !== uid) throw new Error('This route already has an assigned member. Use that account or ask the administrator to review the existing assignment.');
   const live = await dbGet('live/' + uid);
-  if (live && live.duty === true) throw new Error('Stop duty on this member’s phone before changing the assignment.');
+  if (live && live.duty === true) throw new Error('Stop duty on this member’s phone (sign out of the Route app) before changing the assignment.');
   const assignment = { ...(existing || {}), routeId, ps: route.ps, route: route.route, sd: route.sd || '', election: route.election || '', officer, mobile };
   const review = route.coverageStatus === 'proposed' ? { ['config/routes/' + routeId + '/coverageStatus']: 'reviewed', ['config/routes/' + routeId + '/coverageReviewedBy']: AU.uid, ['config/routes/' + routeId + '/coverageReviewedAt']: Date.now() } : {};
   if (route.coverageStatus === 'proposed' && member.coverageReviewed !== 'on') throw new Error('Review the changed polling coverage before assigning this route.');
@@ -7349,6 +7352,7 @@ function pollAlerts() {
     if (SEEN_POLL.has(id)) return; SEEN_POLL.add(id);
     if (pollFirst || Date.now() - e.t > 15 * MIN) return;
     if (e.type === 'loc' && (e.status === 'tension' || e.status === 'problem') && wantNote('report')) { beep(4); notify(`${e.status.toUpperCase()} – ${e.sname || dname(e.uid)}`, `${dname(e.uid)}${e.note ? ': ' + e.note : ''}`, 'report'); toast(`${e.status.toUpperCase()} reported${e.sname ? ' at ' + e.sname : ''} by ${dname(e.uid)}`, 8000); }
+    else if (STAGE_TXT[e.type]) { beep(2); notify(`${STAGE_TXT[e.type]} – ${dname(e.uid)}`, fT(e.t), 'stage'); toast(`${REPORT_ICON[e.type]} ${dname(e.uid)}: ${STAGE_TXT[e.type]}`, 10000); }
     else if (isReport(e) && !urgentReport(e) && e.type !== 'photo' && e.type !== 'reached' && e.status !== 'normal') toast(`${dname(e.uid)}: ${reportLine(e)}`, 6000);
     if (e.type === 'photo') { if (typeof photoToast === 'function') { if (wantNote('photo')) { beep(2); notify('Photo received', dname(e.uid), 'photo'); } photoToast(e); } else toast(`Photo received from ${dname(e.uid)}`); }
   });
@@ -7461,6 +7465,7 @@ function ticker() {
     if (e.type === 'sos') items.push([e.t, `🆘 SOS – ${dname(e.uid)}`]);
     else if (e.type === 'loc' && !e.ackBy) items.push([e.t, `${e.status === 'normal' ? '✅' : '⚠'} ${e.sname || dshort(e.uid)}: ${reportTxt(e.status).toUpperCase()}${e.note ? ' – ' + e.note : ''} (${dshort(e.uid)})`]);
     else if (e.type === 'reached') items.push([e.t, `🚓 ${dname(e.uid)} reached the spot`]);
+    else if (STAGE_TXT[e.type]) items.push([e.t, `${REPORT_ICON[e.type]} ${STAGE_TXT[e.type]} – ${dname(e.uid)}`]);
     else if (e.type === 'votes') items.push([e.t, `🗳 ${e.sname}: ${fmtN(e.n)} votes polled`]);
     else if (e.type === 'photo') items.push([e.t, `📷 Photo from ${dname(e.uid)}`]);
     else if (e.type === 'msg' && e.dev === '*') items.push([e.t, `📢 To all: ${e.text}`]);
@@ -7637,7 +7642,7 @@ function helpModal() {
   <ul>
     <li>Installed and set up only by the IT Core on the official route mobile phone. The officer keeps the phone on the vehicle charger with mobile data and Location ON, and never closes the app.</li>
     <li>Buttons: REACHED SPOT, NEED HELP (SOS — emergencies only), REPORT AT POLLING LOCATION, VOTES POLLED (every hour), TAKE PHOTO (official use only).</li>
-    <li>Stop duty only on the control room's instruction, with the PIN.</li>
+    <li>Sign out (which ends duty) only on the control room's instruction, with the PIN.</li>
   </ul>
   <h3>Do not</h3>
   <ul><li>Share the APK file, the PIN, the setup QR codes or this dashboard file with anyone outside the IT Core.</li>
@@ -7868,7 +7873,7 @@ function blockedIds() { return Object.keys(DEV).filter(u => isBlocked(u) && inEl
 
 function blockedSection() {
   const B = blockedIds(); if (!B.length) return '';
-  return `<div class="grp" style="color:#b0261f">⛔ Blocked second phones (${B.length})</div><p class="note">Only one phone can run each route. These phones tried to run a route that is already active on another phone, so the control room stopped them. If one of them is the correct phone, press <b>Make this the route's phone</b>; the other phone then stops by itself, and the officer presses START DUTY on this one.</p>`
+  return `<div class="grp" style="color:#b0261f">⛔ Blocked second phones (${B.length})</div><p class="note">Only one phone can run each route. These phones tried to run a route that is already active on another phone, so the control room stopped them. If one of them is the correct phone, press <b>Make this the route's phone</b>; the other phone then stops by itself, and the officer signs in on this one.</p>`
     + B.map(u => { const d = DEV[u], L = LOCK[lockKey(d)] || {}, r = routeOf(d) || {}, Lv = LIVE[u] || {};
       const ok = r.mobile && last10(d.mobile) === last10(r.mobile);
       return `<div class="veh blk" data-u="${u}" style="border-left-color:#e0413a"><div class="l1"><span>${esc(dname(u))}</span><span class="st" style="color:#e0413a">Blocked</span></div>
@@ -7895,12 +7900,12 @@ document.addEventListener('click', async e => {
     if (a.dataset.act === 'lockTake') {
       const r = routeOf(d) || {};
       if (r.mobile && last10(d.mobile) !== last10(r.mobile) && !confirm(`This phone's number (${d.mobile || 'not entered'}) is not the registered mobile of ${dname(u)} (${r.mobile}).\n\nMake it the route's phone anyway?`)) return;
-      if (!confirm(`Make this phone (${d.mobile || ''} ${d.model || ''}) the only phone for ${dname(u)}?\n\nThe phone now running the route will stop within a minute. Ask the officer to press START DUTY on this phone.`)) return;
+      if (!confirm(`Make this phone (${d.mobile || ''} ${d.model || ''}) the only phone for ${dname(u)}?\n\nThe phone now running the route will stop within a minute. Ask the officer to sign in on this phone.`)) return;
       const v = { uid: u, mobile: d.mobile || '', officer: d.officer || '', model: d.model || '', t: Date.now(), by: AU.email || '' };
       await dbPut('lock/' + k, v); LOCK[k] = v;
-      toast(`${dname(u)} moved to this phone. Ask the officer to press START DUTY.`, 7000);
+      toast(`${dname(u)} moved to this phone. Ask the officer to sign in.`, 7000);
     } else {
-      if (!confirm(`Release ${dname(u)}?\n\nThe next phone that presses START DUTY for this route (with the registered mobile number) becomes the route's phone.`)) return;
+      if (!confirm(`Release ${dname(u)}?\n\nThe next phone that signs in for this route (with the registered mobile number) becomes the route's phone.`)) return;
       await dbDel('lock/' + k); delete LOCK[k];
       toast(`${dname(u)} released.`);
     }
@@ -7935,7 +7940,7 @@ paneVeh = function () {
 
 
 /* ===== App version of each phone ===== */
-const APP_LATEST = "2.3.4";
+const APP_LATEST = "2.3.5";
 const vNum = v => { const m = String(v || '').match(/(\d+)\.(\d+)/); return m ? +m[1] * 100 + +m[2] : 0; };
 function appVer(u) { return (LIVE[u] && LIVE[u].v) || (DEV[u] && DEV[u].v) || ''; }
 function verState(v) { const n = vNum(v); if (!n) return ''; return n >= vNum(APP_LATEST) ? 'ok' : 'upd'; }

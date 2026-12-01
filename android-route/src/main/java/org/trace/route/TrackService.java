@@ -103,10 +103,9 @@ public final class TrackService extends Service {
   }
   private Notification trackingNotification(String text) {
     PendingIntent open = PendingIntent.getActivity(this, 1, new Intent(this, MainActivity.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-    Intent stop = new Intent(this, MainActivity.class).setAction("org.trace.route.CONFIRM_STOP").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-    PendingIntent confirm = PendingIntent.getActivity(this, 3, stop, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    // Duty ends only on sign-out, so the notification has no stop action.
     return new Notification.Builder(this, "tracking").setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentTitle("TRACK Route")
-      .setContentText(text).setContentIntent(open).addAction(android.R.drawable.ic_media_pause, "Stop Duty", confirm).setOngoing(true).build();
+      .setContentText(text).setContentIntent(open).setOngoing(true).build();
   }
   // A background restart cannot safely regain while-in-use location on current Android versions.
   @Override public int onStartCommand(Intent intent, int flags, int startId) { return START_NOT_STICKY; }

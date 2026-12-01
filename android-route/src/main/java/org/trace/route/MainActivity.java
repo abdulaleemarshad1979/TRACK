@@ -111,7 +111,7 @@ public final class MainActivity extends Activity {
   private Spinner pollingSpinner;
   private JSONObject stationCatalog = new JSONObject();
   private final java.util.ArrayList<JSONObject> pollingChoices = new java.util.ArrayList<>();
-  private Button duty;
+  private TextView duty;
   private final View[] pages = new View[3];
   private final Button[] navButtons = new Button[3];
   private int currentPage = 0;
@@ -128,7 +128,7 @@ public final class MainActivity extends Activity {
         telemetry.setText(bat.isEmpty()
           ? "Telemetry ready · " + q + " queued"
           : "Battery " + bat + "% · Signal " + session.get("signal") + "/4 · GPS " + session.get("gps") + speed + " · " + q + " queued" + (session.get("syncError").isEmpty() ? "" : " · Upload retry needed"));
-        refreshAssignmentCard();
+        refreshAssignmentCard(); refreshDuty();
         String dutySession = session.get("sessionId").isEmpty() ? session.get("lastDutySessionId") : session.get("sessionId");
         if (!dutySession.isEmpty() && !session.get("assignment").isEmpty() && System.currentTimeMillis() - lastAttendanceRead >= 30000) {
           lastAttendanceRead = System.currentTimeMillis();
@@ -181,7 +181,8 @@ public final class MainActivity extends Activity {
     showScreen(isSignedIn);
 
     refreshDuty();
-    if ("org.trace.route.CONFIRM_STOP".equals(getIntent().getAction())) ui.post(this::toggleDuty);
+    // Signed in means on duty: restart sharing after reboot, OS kill or an earlier denial.
+    if (isSignedIn && !TrackService.running) { pendingAutoStart = true; ui.post(this::resumePendingDuty); }
     ui.post(telemetryTick);
     checkForUpdates(false);
   }
@@ -252,7 +253,7 @@ public final class MainActivity extends Activity {
     box.addView(desc);
 
     loginStatus = new TextView(this);
-    loginStatus.setText("Use the mobile number and password given by the control room. With an assigned route, signing in starts active-duty GPS sharing with the control room and your assigned supervisors, including while the screen is locked. Stop Duty ends sharing. Android may ask for precise location.");
+    loginStatus.setText("Use the mobile number and password given by the control room. With an assigned route, signing in starts active-duty GPS sharing with the control room and your assigned supervisors, including while the screen is locked. Signing out ends sharing. Android may ask for precise location.");
     loginStatus.setTextSize(13);
     loginStatus.setTextColor(Color.rgb(52, 211, 153));
     loginStatus.setPadding(0, 0, 0, dp(14));
@@ -586,16 +587,18 @@ public final class MainActivity extends Activity {
     scroll.addView(box);
 
     section(box, "MY DUTY");
-    duty = new Button(this);
-    duty.setText("START DUTY");
-    duty.setTextSize(16);
+    duty = new TextView(this);
+    duty.setTextSize(15);
     duty.setTypeface(null, android.graphics.Typeface.BOLD);
     duty.setTextColor(Color.WHITE);
-    duty.setBackground(shape(Color.rgb(34, 197, 94), Color.rgb(255, 255, 255)));
-    LinearLayout.LayoutParams dpParam = new LinearLayout.LayoutParams(-1, dp(58));
+    duty.setGravity(android.view.Gravity.CENTER);
+    duty.setPadding(dp(12), dp(14), dp(12), dp(14));
+    LinearLayout.LayoutParams dpParam = new LinearLayout.LayoutParams(-1, -2);
     dpParam.bottomMargin = dp(14);
     box.addView(duty, dpParam);
-    duty.setOnClickListener(v -> toggleDuty());
+
+    section(box, "POLLING & COUNTING STATUS");
+    for (String[] s : STAGES) button(box, s[1], () -> sendStage(s[0], s[1]));
 
     section(box, "ASSIGNED WORK");
     TextView unitCard = new TextView(this);
@@ -612,15 +615,7 @@ public final class MainActivity extends Activity {
     refreshAssignmentCard();
 
     section(box, "OFFICER SESSION & UPDATES");
-    button(box, "Switch Officer / Change Police Station", () -> {
-      if (session.get("duty").equals("1")) {
-        note("Stop Duty before switching accounts");
-        return;
-      }
-      session.clear();
-      routeCatalog = new JSONObject(); refreshRouteChoices();
-      showScreen(false);
-    });
+    button(box, "Sign Out / Switch Officer", this::confirmSignOut);
     button(box, "🚀 Check for App Updates", () -> checkForUpdates(true));
     if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
       button(box, "Allow tracking notifications (optional)", this::explainNotifications);
@@ -636,15 +631,19 @@ public final class MainActivity extends Activity {
     box.setPadding(dp(18), dp(14), dp(18), dp(20));
     scroll.addView(box);
 
-    section(box, "EMERGENCY ALERT DISPATCH");
+    box.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
     Button sosBtn = new Button(this);
-    sosBtn.setText("🚨  SOS · REQUEST HELP");
-    sosBtn.setTextSize(18);
+    sosBtn.setText("🚨\nSOS\nREQUEST HELP");
+    sosBtn.setTextSize(30);
     sosBtn.setTypeface(null, android.graphics.Typeface.BOLD);
     sosBtn.setTextColor(Color.WHITE);
-    sosBtn.setBackground(shape(Color.rgb(220, 38, 38), Color.rgb(239, 68, 68)));
-    LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, dp(64));
-    sp.bottomMargin = dp(16);
+    sosBtn.setContentDescription("SOS, request help from the control room");
+    GradientDrawable circle = new GradientDrawable();
+    circle.setShape(GradientDrawable.OVAL); circle.setColor(Color.rgb(220, 38, 38)); circle.setStroke(dp(6), Color.rgb(254, 202, 202));
+    sosBtn.setBackground(circle);
+    int sosSize = Math.min(dp(260), getResources().getDisplayMetrics().widthPixels - dp(60));
+    LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(sosSize, sosSize);
+    sp.topMargin = dp(28); sp.bottomMargin = dp(24);
     box.addView(sosBtn, sp);
     sosBtn.setOnClickListener(v -> sos());
 
@@ -896,45 +895,41 @@ public final class MainActivity extends Activity {
   }
 
   private void refreshDuty() {
-    boolean active = session.get("duty").equals("1");
-    if (duty != null) {
-      duty.setText(dutyStartInProgress ? "STARTING GPS…" : active ? (TrackService.running ? "STOP DUTY" : "RESUME DUTY") : "START DUTY");
-      duty.setEnabled(!dutyStartInProgress);
-      duty.setBackground(shape(active ? Color.rgb(239, 68, 68) : Color.rgb(34, 197, 94), Color.rgb(255, 255, 255)));
-      duty.setTextColor(Color.WHITE);
-    }
+    if (duty == null) return;
+    boolean on = session.get("duty").equals("1") && TrackService.running;
+    duty.setText(dutyStartInProgress ? "⏳ Starting GPS…" : on ? "🟢 ON DUTY · Location sharing active" : "⚪ Waiting for precise location and GPS");
+    duty.setBackground(shape(on ? Color.rgb(22, 101, 52) : Color.rgb(51, 65, 85), Color.rgb(71, 85, 105)));
   }
 
-  private void toggleDuty() {
-    if (dutyStartInProgress) return;
-    if (session.get("duty").equals("1") && TrackService.running) {
+  private static final String[][] STAGES = {
+    {"poll_start", "🗳 Polling Started"}, {"poll_end", "🗳 Polling Ended"},
+    {"count_start", "🔢 Counting Started"}, {"count_end", "🔢 Counting Ended"}};
+
+  private void sendStage(String type, String label) {
+    if (!session.authenticated() || session.uid().isEmpty()) { note("Sign in first"); return; }
+    new AlertDialog.Builder(this).setTitle(label).setMessage("Notify the control room: " + label.substring(label.indexOf(' ') + 1) + "?")
+      .setNegativeButton("Cancel", null).setPositiveButton("Send", (d, w) -> queueEvent(type)).show();
+  }
+
+  // Signing out is the only way to end duty; a secure lock screen must confirm it.
+  private void confirmSignOut() {
+    if (session.get("duty").equals("1")) {
       KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
       if (km != null && km.isDeviceSecure()) {
-        startActivityForResult(km.createConfirmDeviceCredentialIntent("Stop TRACK duty", "Confirm device credential to stop sharing location"), STOP);
+        startActivityForResult(km.createConfirmDeviceCredentialIntent("Sign out of TRACK", "Confirm device credential to stop sharing location and sign out"), STOP);
         return;
       }
-      new AlertDialog.Builder(this)
-        .setTitle("Stop Duty")
-        .setMessage("Are you sure you want to stop tracking?")
-        .setNegativeButton("Cancel", null)
-        .setPositiveButton("Stop duty", (d, w) -> stopDuty())
-        .show();
-      return;
     }
+    new AlertDialog.Builder(this).setTitle("Sign out")
+      .setMessage("Signing out stops sharing your location with the control room.")
+      .setNegativeButton("Cancel", null).setPositiveButton("Sign out", (d, w) -> signOut()).show();
+  }
 
-    if (!session.authenticated()) {
-      note("Sign in first."); showScreen(false);
-      return;
-    }
-    if (session.get("ps").isEmpty() || session.get("assignment").isEmpty()) {
-      note("No duty assigned yet. Ask the control room to assign your route.");
-      return;
-    }
-
-    boolean resume = session.get("duty").equals("1");
-    new AlertDialog.Builder(this).setTitle(resume ? "Resume interrupted duty" : "Share location during duty")
-      .setMessage("Your GPS location and route trail are sent to the control room and officials assigned to your reporting scope while duty is active, including when the screen is locked or you switch apps. Stop Duty ends sharing. Precise location is needed for route and duty-point tracking.")
-      .setNegativeButton("Cancel", null).setPositiveButton("Continue", (d, w) -> prepareDuty(resume)).show();
+  private void signOut() {
+    if (session.get("duty").equals("1")) stopDuty();
+    session.clear();
+    routeCatalog = new JSONObject(); refreshRouteChoices();
+    showScreen(false);
   }
 
   private void prepareDuty(boolean resume) {
@@ -997,7 +992,7 @@ public final class MainActivity extends Activity {
       note("Approximate location cannot confirm your duty point. Allow precise location in app settings; sharing starts when you return.");
       startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
         android.net.Uri.parse("package:" + getPackageName())));
-    } else { pendingAutoStart = false; note("Location access was denied. Use Start Duty after enabling precise location in app settings."); }
+    } else { pendingAutoStart = false; note("Location access was denied. Duty sharing starts when you allow precise location in app settings and reopen TRACK."); }
   }
 
   private void stopDuty() {
@@ -1061,12 +1056,17 @@ public final class MainActivity extends Activity {
         }
         try {
           outbox.flush(session);
-          if (!type.equals("sos")) note(type.toUpperCase() + " delivered");
+          if (!type.equals("sos")) note(stageLabel(type) + " delivered");
         } catch (Exception x) {
-          if (!type.equals("sos")) note(type.toUpperCase() + " queued offline");
+          if (!type.equals("sos")) note(stageLabel(type) + " queued offline");
         }
       });
     } catch (Exception e) { note(e.getMessage()); }
+  }
+
+  private static String stageLabel(String type) {
+    for (String[] s : STAGES) if (s[0].equals(type)) return s[1].substring(s[1].indexOf(' ') + 1);
+    return type.toUpperCase();
   }
 
   private void sos() {
@@ -1149,8 +1149,8 @@ public final class MainActivity extends Activity {
     }
 
     if (requestCode == STOP) {
-      if (resultCode == RESULT_OK) stopDuty();
-      else note("Stop Duty cancelled");
+      if (resultCode == RESULT_OK) signOut();
+      else note("Sign out cancelled");
       return;
     }
 
@@ -1159,9 +1159,10 @@ public final class MainActivity extends Activity {
   @Override protected void onResume() {
     super.onResume();
     if (downloadedUpdate != null && Build.VERSION.SDK_INT >= 26 && getPackageManager().canRequestPackageInstalls()) openDownloadedUpdate();
-    if (pendingAutoStart && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+    boolean signedIn = "1".equals(session.get("signedIn")) && session.authenticated();
+    if ((pendingAutoStart || (signedIn && !TrackService.running)) && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
       android.location.LocationManager lm = (android.location.LocationManager) getSystemService(LOCATION_SERVICE);
-      if (lm != null && lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)) resumePendingDuty();
+      if (lm != null && lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)) { pendingAutoStart = true; resumePendingDuty(); }
     }
     refreshAssignmentCard(); refreshDuty();
     askBackgroundAccess();
@@ -1170,7 +1171,6 @@ public final class MainActivity extends Activity {
 
   @Override protected void onNewIntent(Intent intent) {
     super.onNewIntent(intent); setIntent(intent);
-    if ("org.trace.route.CONFIRM_STOP".equals(intent.getAction())) toggleDuty();
   }
 
   @Override protected void onDestroy() {

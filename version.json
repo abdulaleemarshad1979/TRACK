@@ -1,10 +1,10 @@
 {
-  "versionCode": 12,
-  "versionName": "2.3.4",
+  "versionCode": 13,
+  "versionName": "2.3.5",
   "appName": "TRACK Route",
   "district": "East Godavari District Police",
   "apkUrl": "https://raw.githubusercontent.com/abdulaleemarshad1979/TRACK/main/release/TRACK-Route-EastGodavari.apk",
-  "releaseNotes": "The app version and update status now show under the header. Updates download and install automatically.",
-  "sha256": "032a5c564ea97994012095e7d570883fcecfee00dbc918efd61fda759fa77ff4",
+  "releaseNotes": "Signing in and allowing location starts duty automatically; Start/Stop Duty buttons removed (sign out ends duty). Bigger centered SOS button. New Polling Started/Ended and Counting Started/Ended buttons notify the control room.",
+  "sha256": "9c54fd6e9f1c2424915810e92f282e58b6fe33d3244ab849d06c647f2aafdca8",
   "signingCertificateSha256": "e7310c8221c8ef469ce647aba0469b1f362ed97795ae625dd6750a34368864d7"
 }

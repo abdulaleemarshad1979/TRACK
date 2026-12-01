@@ -2217,3 +2217,15 @@ test('a monitor is not offered Change all passwords', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Change all passwords' })).toHaveCount(0);
   await expect(page.evaluate(() => changeAllPasswordsModal())).rejects.toThrow('Only a control-room administrator');
 });
+
+test('polling and counting stage taps from the Route app appear as control-room reports', async ({ page }) => {
+  await openMapOnUnit1(page);
+  const got = await page.evaluate(() => {
+    const kinds = ['poll_start', 'poll_end', 'count_start', 'count_end'];
+    kinds.forEach((type, i) => { EVT['stage' + i] = { type, uid: 'unit1', t: Date.now() - i }; });
+    const listed = reportList().map(([id]) => id);
+    return { listed: kinds.every((_, i) => listed.includes('stage' + i)), lines: kinds.map((_, i) => reportLine(EVT['stage' + i])) };
+  });
+  expect(got.listed).toBe(true);
+  expect(got.lines).toEqual(['reported: Polling started', 'reported: Polling ended', 'reported: Counting started', 'reported: Counting ended']);
+});
